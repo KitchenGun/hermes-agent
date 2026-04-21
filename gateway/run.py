@@ -3455,6 +3455,22 @@ class GatewayRunner:
             source.chat_id or "unknown", _msg_preview,
         )
 
+        # ── Pre-flight: local LLM health check ───────────────────────────
+        try:
+            from gateway.lmstudio_health import check_lmstudio_health, user_message_for_health
+            _lm_ok, _lm_reason = await check_lmstudio_health()
+            if not _lm_ok:
+                logger.warning("[LMSTUDIO] server_down reason=%s — aborting agent run", _lm_reason)
+                _err_msg = user_message_for_health(_lm_reason)
+                adapter = self.adapters.get(source.platform)
+                if adapter:
+                    await adapter.send_message(source.chat_id, _err_msg, source=source)
+                return {"final_response": _err_msg, "ok": False}
+            logger.info("[LMSTUDIO] request_sent platform=%s", _platform_name)
+        except Exception as _hc_exc:
+            logger.debug("[LMSTUDIO] health_check skipped: %s", _hc_exc)
+        # ─────────────────────────────────────────────────────────────────
+
         # Get or create session
         session_entry = self.session_store.get_or_create_session(source)
         session_key = session_entry.session_key
@@ -3911,17 +3927,37 @@ class GatewayRunner:
             }
             await self.hooks.emit("agent:start", hook_ctx)
 
-            # Run the agent
-            agent_result = await self._run_agent(
-                message=message_text,
-                context_prompt=context_prompt,
-                history=history,
-                source=source,
-                session_id=session_entry.session_id,
-                session_key=session_key,
-                event_message_id=event.message_id,
-                channel_prompt=event.channel_prompt,
-            )
+            # Run the agent (hard timeout: HERMES_AGENT_TIMEOUT seconds, default 180)
+            _agent_timeout = float(os.getenv("HERMES_AGENT_TIMEOUT", "180"))
+            try:
+                agent_result = await asyncio.wait_for(
+                    self._run_agent(
+                        message=message_text,
+                        context_prompt=context_prompt,
+                        history=history,
+                        source=source,
+                        session_id=session_entry.session_id,
+                        session_key=session_key,
+                        event_message_id=event.message_id,
+                        channel_prompt=event.channel_prompt,
+                    ),
+                    timeout=_agent_timeout,
+                )
+            except asyncio.TimeoutError:
+                logger.warning(
+                    "[LMSTUDIO] timeout_error platform=%s timeout=%.0fs",
+                    _platform_name, _agent_timeout,
+                )
+                from gateway.lmstudio_health import LMSTUDIO_TIMEOUT_MSG
+                _timeout_msg = LMSTUDIO_TIMEOUT_MSG
+                _ta = self.adapters.get(source.platform)
+                if _ta:
+                    try:
+                        await _ta.stop_typing(source.chat_id)
+                    except Exception:
+                        pass
+                    await _ta.send_message(source.chat_id, _timeout_msg, source=source)
+                return {"final_response": _timeout_msg, "ok": False}
 
             # Stop persistent typing indicator now that the agent is done
             try:

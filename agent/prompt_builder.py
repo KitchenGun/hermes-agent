@@ -951,7 +951,7 @@ def _load_agents_md(cwd_path: Path) -> str:
                 if content:
                     content = _scan_context_content(content, name)
                     result = f"## {name}\n\n{content}"
-                    return _truncate_content(result, "AGENTS.md")
+                    return _truncate_content(result, "AGENTS.md", max_chars=2_000)
             except Exception as e:
                 logger.debug("Could not read %s: %s", candidate, e)
     return ""

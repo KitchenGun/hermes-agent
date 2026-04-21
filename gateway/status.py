@@ -136,13 +136,15 @@ def _record_looks_like_gateway(record: dict[str, Any]) -> bool:
         return False
 
     cmdline = " ".join(str(part) for part in argv)
+    # Normalize path separators so Windows backslashes match forward-slash patterns.
+    cmdline_normalized = cmdline.replace("\\", "/")
     patterns = (
         "hermes_cli.main gateway",
         "hermes_cli/main.py gateway",
         "hermes gateway",
         "gateway/run.py",
     )
-    return any(pattern in cmdline for pattern in patterns)
+    return any(pattern in cmdline_normalized for pattern in patterns)
 
 
 def _build_pid_record() -> dict:
@@ -328,8 +330,16 @@ def acquire_scoped_lock(scope: str, identity: str, metadata: Optional[dict[str, 
         stale = existing_pid is None
         if not stale:
             try:
-                os.kill(existing_pid, 0)
-            except (ProcessLookupError, PermissionError):
+                if _IS_WINDOWS:
+                    import ctypes
+                    _SYNCHRONIZE = 0x00100000
+                    _h = ctypes.windll.kernel32.OpenProcess(_SYNCHRONIZE, False, existing_pid)
+                    if _h == 0:
+                        raise ProcessLookupError
+                    ctypes.windll.kernel32.CloseHandle(_h)
+                else:
+                    os.kill(existing_pid, 0)
+            except (ProcessLookupError, PermissionError, OSError):
                 stale = True
             else:
                 current_start = _get_process_start_time(existing_pid)
@@ -431,8 +441,19 @@ def get_running_pid() -> Optional[int]:
         return None
 
     try:
-        os.kill(pid, 0)  # signal 0 = existence check, no actual signal sent
-    except (ProcessLookupError, PermissionError):
+        if _IS_WINDOWS:
+            # os.kill(pid, 0) is unreliable on Windows (WinError 87).
+            # Use OpenProcess to check process existence instead.
+            import ctypes
+            SYNCHRONIZE = 0x00100000
+            handle = ctypes.windll.kernel32.OpenProcess(SYNCHRONIZE, False, pid)
+            if handle == 0:
+                remove_pid_file()
+                return None
+            ctypes.windll.kernel32.CloseHandle(handle)
+        else:
+            os.kill(pid, 0)  # signal 0 = existence check, no actual signal sent
+    except (ProcessLookupError, PermissionError, OSError):
         remove_pid_file()
         return None
 

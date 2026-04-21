@@ -1911,6 +1911,11 @@ class DiscordAdapter(BasePlatformAdapter):
         direct subcommands.  Discord supports 25 subcommand groups × 25
         subcommands each = 625 skills — well beyond the old 100-command cap.
         """
+        # DISCORD_DISABLE_SKILL_COMMANDS=true skips /skill group registration
+        # to avoid exceeding Discord's 8000-char command sync limit.
+        if os.getenv("DISCORD_DISABLE_SKILL_COMMANDS", "").lower() in ("true", "1", "yes"):
+            logger.info("[%s] /skill slash commands disabled via DISCORD_DISABLE_SKILL_COMMANDS", self.name)
+            return
         try:
             from hermes_cli.commands import discord_skill_commands_by_category
 
