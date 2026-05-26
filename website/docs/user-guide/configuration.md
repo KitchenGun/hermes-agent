@@ -502,6 +502,10 @@ memory:
   user_char_limit: 1375     # ~500 tokens
 ```
 
+When built-in memory is enabled, Discord gateway sessions expose the official
+`memory` tool even if an older per-platform toolset entry omitted it. To hide
+memory tools everywhere, use `agent.disabled_toolsets: [memory]`.
+
 ## File Read Safety
 
 Controls how much content a single `read_file` call can return. Reads that exceed the limit are rejected with an error telling the agent to use `offset` and `limit` for a smaller range. This prevents a single read of a minified JS bundle or large data file from flooding the context window.

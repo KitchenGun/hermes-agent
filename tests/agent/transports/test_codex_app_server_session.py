@@ -186,6 +186,30 @@ class TestRunTurn:
         # turn_id propagated for downstream session-DB linkage
         assert r.turn_id == "turn-fake-001"
 
+    def test_multimodal_user_input_translates_to_codex_items(self):
+        client = FakeClient()
+        client.queue_notification(
+            "turn/completed", threadId="t",
+            turn={"id": "tu1", "status": "completed", "error": None},
+        )
+        s = make_session(client)
+        content = [
+            {"type": "text", "text": "analyze this"},
+            {
+                "type": "image_url",
+                "image_url": {"url": "data:image/png;base64,AAAA"},
+            },
+            {"type": "input_image", "image_url": "/tmp/photo.png"},
+        ]
+        r = s.run_turn(content, turn_timeout=1.0, notification_poll_timeout=0.01)
+        assert r.error is None
+        _, params = next(req for req in client.requests if req[0] == "turn/start")
+        assert params["input"] == [
+            {"type": "text", "text": "analyze this"},
+            {"type": "image", "url": "data:image/png;base64,AAAA"},
+            {"type": "localImage", "path": "/tmp/photo.png"},
+        ]
+
     def test_tool_iteration_counter_ticks(self):
         client = FakeClient()
         # Two completed exec items + one final agent message
@@ -239,7 +263,7 @@ class TestRunTurn:
         client = FakeClient()
         client.set_stderr_tail([
             "ERROR: provider auth failed",
-            "Authorization: Bearer sk-live-deadbeefdeadbeef",
+            "Authorization: Bearer test-api-key-redacted",
             "url=https://api.example.com/v1?token=querysecret12345",
         ])
         from agent.transports.codex_app_server import CodexAppServerError
@@ -259,7 +283,7 @@ class TestRunTurn:
         assert "codex stderr" in r.error
         assert "provider auth failed" in r.error
         # Secrets redacted
-        assert "sk-live-deadbeefdeadbeef" not in r.error
+        assert "test-api-key-redacted" not in r.error
         assert "querysecret12345" not in r.error
         # Non-OAuth → should NOT retire (subprocess JSON-RPC is still healthy).
         assert r.should_retire is False
@@ -270,7 +294,7 @@ class TestRunTurn:
         client = FakeClient()
         client.set_stderr_tail([
             "WARN: provider request stalled",
-            "Authorization: Bearer sk-stalled-secret-abc123",
+            "Authorization: Bearer test-api-key-redacted",
         ])
 
         def stall(method, params):
@@ -284,7 +308,7 @@ class TestRunTurn:
         assert r.error is not None
         assert "turn/start timed out" in r.error
         assert "provider request stalled" in r.error
-        assert "sk-stalled-secret-abc123" not in r.error
+        assert "test-api-key-redacted" not in r.error
         assert r.should_retire is True
 
     def test_startup_failure_returns_error_with_stderr(self):

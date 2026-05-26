@@ -152,9 +152,17 @@ MEMORY_GUIDANCE = (
     "tool: user preferences, environment details, tool quirks, and stable conventions. "
     "Memory is injected into every turn, so keep it compact and focused on facts that "
     "will still matter later.\n"
+    "If the user explicitly asks you to remember something, including Korean requests "
+    "like '기억해라', '메모리에 넣어라', or '앞으로는 ...해라', use the memory tool instead "
+    "of only acknowledging it.\n"
+    "Use target='user' for user preferences, tone, language, and response style "
+    "(for example: 'User prefers Korean responses'). Use target='memory' for "
+    "environment, project, operations, and workflow facts.\n"
     "Prioritize what reduces future user steering — the most valuable memory is one "
     "that prevents the user from having to correct or remind you again. "
     "User preferences and recurring corrections matter more than procedural task details.\n"
+    "Never save API keys, tokens, passwords, OAuth files, private keys, cookies, or "
+    "other credential material to memory.\n"
     "Do NOT save task progress, session outcomes, completed-work logs, or temporary TODO "
     "state to memory; use session_search to recall those from past transcripts. "
     "Specifically: do not record PR numbers, issue numbers, commit SHAs, 'fixed bug X', "
@@ -167,7 +175,9 @@ MEMORY_GUIDANCE = (
     "'Project uses pytest with xdist' ✓ — 'Run tests with pytest -n 4' ✗. "
     "Imperative phrasing gets re-read as a directive in later sessions and can "
     "cause repeated work or override the user's current request. Procedures and "
-    "workflows belong in skills, not memory."
+    "workflows belong in skills, not memory. Memory writes persist immediately on "
+    "disk, but the current session's system prompt uses the frozen startup snapshot; "
+    "new entries become stable prompt context in the next session."
 )
 
 SESSION_SEARCH_GUIDANCE = (

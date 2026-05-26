@@ -1,0 +1,6 @@
+name: workout-weekly
+version: 1.0.0
+description: "Handles weekly workout confirmations from Discord."
+author: "Hermes Agent"
+hooks:
+  - pre_gateway_dispatch

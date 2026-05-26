@@ -1,0 +1,6 @@
+name: google-calendar-bridge
+version: 1.0.0
+description: "Creates Google Calendar events from explicit Discord calendar add requests."
+author: "Hermes Agent"
+hooks:
+  - pre_gateway_dispatch

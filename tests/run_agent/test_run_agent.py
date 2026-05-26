@@ -623,7 +623,7 @@ class TestMaskApiKey:
         assert agent._mask_api_key_for_logs("short") == "***"
 
     def test_long_key_masked(self, agent):
-        key = "sk-or-v1-abcdefghijklmnop"
+        key = "sk-or-v1-abcdefmnop"
         result = agent._mask_api_key_for_logs(key)
         assert result.startswith("sk-or-v1")
         assert result.endswith("mnop")
@@ -977,6 +977,10 @@ class TestBuildSystemPrompt:
 
         prompt = agent_with_memory_tool._build_system_prompt()
         assert MEMORY_GUIDANCE in prompt
+        assert "기억해라" in prompt
+        assert "target='user'" in prompt
+        assert "target='memory'" in prompt
+        assert "next session" in prompt
 
     def test_no_memory_guidance_without_tool(self, agent):
         from agent.prompt_builder import MEMORY_GUIDANCE
@@ -4397,7 +4401,7 @@ class TestAnthropicBaseUrlPassthrough:
         ):
             mock_build.return_value = MagicMock()
             a = AIAgent(
-                api_key="sk-ant-api03-test1234567890",
+                api_key="test-api-key-redacted",
                 base_url="https://llm-proxy.company.com/v1",
                 api_mode="anthropic_messages",
                 quiet_mode=True,
@@ -4439,7 +4443,7 @@ class TestAnthropicCredentialRefresh:
             new_client = MagicMock()
             mock_build.side_effect = [old_client, new_client]
             agent = AIAgent(
-                api_key="sk-ant-oat01-stale-token",
+                api_key="sk-ant-api-old",
                 base_url="https://openrouter.ai/api/v1",
                 api_mode="anthropic_messages",
                 quiet_mode=True,
@@ -4448,22 +4452,22 @@ class TestAnthropicCredentialRefresh:
             )
 
         agent._anthropic_client = old_client
-        agent._anthropic_api_key = "sk-ant-oat01-stale-token"
+        agent._anthropic_api_key = "sk-ant-api-old"
         agent._anthropic_base_url = "https://api.anthropic.com"
         agent.provider = "anthropic"
 
         with (
-            patch("agent.anthropic_adapter.resolve_anthropic_token", return_value="sk-ant-oat01-fresh-token"),
+            patch("agent.anthropic_adapter.resolve_anthropic_token", return_value="sk-ant-oat-fake"),
             patch("agent.anthropic_adapter.build_anthropic_client", return_value=new_client) as rebuild,
         ):
             assert agent._try_refresh_anthropic_client_credentials() is True
 
         old_client.close.assert_called_once()
         rebuild.assert_called_once_with(
-            "sk-ant-oat01-fresh-token", "https://api.anthropic.com", timeout=None,
+            "sk-ant-oat-fake", "https://api.anthropic.com", timeout=None,
         )
         assert agent._anthropic_client is new_client
-        assert agent._anthropic_api_key == "sk-ant-oat01-fresh-token"
+        assert agent._anthropic_api_key == "sk-ant-oat-fake"
 
     def test_try_refresh_anthropic_client_credentials_returns_false_when_token_unchanged(self):
         with (
@@ -4472,7 +4476,7 @@ class TestAnthropicCredentialRefresh:
             patch("agent.anthropic_adapter.build_anthropic_client", return_value=MagicMock()),
         ):
             agent = AIAgent(
-                api_key="sk-ant-oat01-same-token",
+                api_key="test-api-key-redacted",
                 base_url="https://openrouter.ai/api/v1",
                 api_mode="anthropic_messages",
                 quiet_mode=True,
@@ -4482,10 +4486,10 @@ class TestAnthropicCredentialRefresh:
 
         old_client = MagicMock()
         agent._anthropic_client = old_client
-        agent._anthropic_api_key = "sk-ant-oat01-same-token"
+        agent._anthropic_api_key = "test-api-key-redacted"
 
         with (
-            patch("agent.anthropic_adapter.resolve_anthropic_token", return_value="sk-ant-oat01-same-token"),
+            patch("agent.anthropic_adapter.resolve_anthropic_token", return_value="test-api-key-redacted"),
             patch("agent.anthropic_adapter.build_anthropic_client") as rebuild,
         ):
             assert agent._try_refresh_anthropic_client_credentials() is False
@@ -4500,7 +4504,7 @@ class TestAnthropicCredentialRefresh:
             patch("agent.anthropic_adapter.build_anthropic_client", return_value=MagicMock()),
         ):
             agent = AIAgent(
-                api_key="sk-ant-oat01-current-token",
+                api_key="test-api-key-redacted",
                 base_url="https://openrouter.ai/api/v1",
                 api_mode="anthropic_messages",
                 quiet_mode=True,
@@ -5105,7 +5109,7 @@ class TestOAuthFlagAfterCredentialRefresh:
 
         with (
             patch("agent.anthropic_adapter.resolve_anthropic_token",
-                  return_value="sk-ant-setup-oauth-token"),
+                  return_value="sk-ant-oat-fake"),
             patch("agent.anthropic_adapter.build_anthropic_client",
                   return_value=MagicMock()),
         ):
@@ -5145,7 +5149,7 @@ class TestFallbackSetsOAuthFlag:
 
         mock_client = MagicMock()
         mock_client.base_url = "https://api.anthropic.com/v1"
-        mock_client.api_key = "sk-ant-setup-oauth-token"
+        mock_client.api_key = "sk-ant-oat-fake"
 
         with (
             patch("agent.auxiliary_client.resolve_provider_client",
@@ -5168,7 +5172,7 @@ class TestFallbackSetsOAuthFlag:
 
         mock_client = MagicMock()
         mock_client.base_url = "https://api.anthropic.com/v1"
-        mock_client.api_key = "sk-ant-api03-regular-key"
+        mock_client.api_key = "test-api-key-redacted"
 
         with (
             patch("agent.auxiliary_client.resolve_provider_client",

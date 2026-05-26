@@ -13,6 +13,19 @@ source .venv/bin/activate   # or: source venv/bin/activate
 `$HOME/.hermes/hermes-agent/venv` (for worktrees that share a venv with the
 main checkout).
 
+## PC File Work
+
+When the user marks a task as PC file work, always access the PC through
+`ssh hermes-pc-wsl`. Treat Windows `E:` paths as WSL paths under `/mnt/e`
+(for example, `E:\DualFire` becomes `/mnt/e/DualFire`).
+
+## Commit Rules
+
+When committing Hermes changes, update `README.md` in the same commit if the
+change adds or changes user-facing behavior, jobs, configuration, or workflow
+expectations. Write the commit title and body in Korean unless the user asks
+for another language.
+
 ## Project Structure
 
 File counts shift constantly — don't treat the tree below as exhaustive.

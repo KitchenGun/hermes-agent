@@ -5406,6 +5406,24 @@ def cmd_kanban(args):
     return kanban_command(args)
 
 
+def cmd_queue_status(args):
+    """Show current Kanban queue progress."""
+    from hermes_cli.kanban_queue import (
+        build_queue_status_payload,
+        render_queue_status_report,
+    )
+
+    payload = build_queue_status_payload(
+        board=getattr(args, "board", None),
+        include_log=not bool(getattr(args, "no_log", False)),
+    )
+    if getattr(args, "json", False):
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        print(render_queue_status_report(payload))
+    return 0
+
+
 def cmd_hooks(args):
     """Shell-hook inspection and management."""
     from hermes_cli.hooks import hooks_command
@@ -10307,6 +10325,25 @@ def main():
 
     kanban_parser = _build_kanban_parser(subparsers)
     kanban_parser.set_defaults(func=cmd_kanban)
+
+    queue_status_parser = subparsers.add_parser(
+        "queue-status",
+        help="Show current Kanban queue progress",
+        description="Read-only summary of the current Kanban queue progress.",
+    )
+    queue_status_parser.add_argument(
+        "board",
+        nargs="?",
+        default=None,
+        help="Optional board slug, for example kk-job",
+    )
+    queue_status_parser.add_argument(
+        "--no-log",
+        action="store_true",
+        help="Hide recent worker log lines from the summary",
+    )
+    queue_status_parser.add_argument("--json", action="store_true")
+    queue_status_parser.set_defaults(func=cmd_queue_status)
 
     # =========================================================================
     # hooks command — shell-hook inspection and management

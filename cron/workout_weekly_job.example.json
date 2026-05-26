@@ -1,0 +1,13 @@
+{
+  "name": "weekly workout routine draft",
+  "schedule": "0 18 * * 0",
+  "timezone_note": "Hermes cron uses the global Hermes timezone. Set top-level timezone: Asia/Seoul or HERMES_TIMEZONE=Asia/Seoul.",
+  "no_agent": true,
+  "script": "workout_weekly_job.py",
+  "deliver": "local",
+  "notes": [
+    "Run python scripts/install_workout_weekly_cron.py to copy the script into ~/.hermes/scripts and create the job.",
+    "The script posts to WORKOUT_DISCORD_CHANNEL_ID and stores idempotency state under ~/.hermes/cron/workout_weekly_state.json.",
+    "Calendar writes require a separate confirmation and apply step."
+  ]
+}

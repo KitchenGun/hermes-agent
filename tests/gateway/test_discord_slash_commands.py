@@ -75,7 +75,11 @@ def _ensure_discord_mock():
 
 _ensure_discord_mock()
 
-from gateway.platforms.discord import DiscordAdapter  # noqa: E402
+from gateway.platforms.discord import (  # noqa: E402
+    DiscordAdapter,
+    _is_workout_text_command,
+    _is_workout_text_command_for_discord_channel,
+)
 
 
 class FakeTree:
@@ -112,6 +116,30 @@ def adapter():
     # construct a full auth context (allowlist / channel scope).
     adapter._check_slash_authorization = AsyncMock(return_value=True)
     return adapter
+
+
+def test_workout_text_command_detection_is_narrow():
+    assert _is_workout_text_command("workout log\n오늘\nbench 30kg 10회 3세트")
+    assert _is_workout_text_command("/workout recent")
+    assert not _is_workout_text_command("운동 기록해줘")
+    assert not _is_workout_text_command("workout planner should update rules")
+
+
+def test_workout_text_command_fast_path_is_channel_scoped(monkeypatch):
+    monkeypatch.setenv("WORKOUT_DISCORD_CHANNEL_ID", "workout-channel")
+
+    assert _is_workout_text_command_for_discord_channel(
+        "workout log\n오늘\nbench 30kg 10회 3세트",
+        {"workout-channel"},
+    )
+    assert _is_workout_text_command_for_discord_channel(
+        "workout today",
+        {"thread-1", "workout-channel"},
+    )
+    assert not _is_workout_text_command_for_discord_channel(
+        "workout log\n오늘\nbench 30kg 10회 3세트",
+        {"other-channel"},
+    )
 
 
 # ------------------------------------------------------------------
@@ -158,6 +186,64 @@ async def test_registers_native_restart_slash_command(adapter):
     )
 
 
+@pytest.mark.asyncio
+async def test_registers_native_profile_slash_command(adapter):
+    adapter._run_simple_slash = AsyncMock()
+    adapter._register_slash_commands()
+
+    assert "profile" in adapter._client.tree.commands
+
+    interaction = SimpleNamespace()
+    await adapter._client.tree.commands["profile"](
+        interaction,
+        action="approve",
+        target="publish",
+        platform="linkedin",
+    )
+
+    adapter._run_simple_slash.assert_awaited_once_with(
+        interaction,
+        "/profile approve publish linkedin",
+    )
+
+
+@pytest.mark.asyncio
+async def test_registers_native_workout_slash_command(adapter):
+    adapter._run_simple_slash = AsyncMock()
+    adapter._register_slash_commands()
+
+    assert "workout" in adapter._client.tree.commands
+
+    interaction = SimpleNamespace()
+    await adapter._client.tree.commands["workout"](
+        interaction,
+        action="log",
+        text="날짜: 2026-05-19; 등; 바벨로우 30kg 8회 4세트",
+    )
+
+    adapter._run_simple_slash.assert_awaited_once_with(
+        interaction,
+        "/workout log 날짜: 2026-05-19; 등; 바벨로우 30kg 8회 4세트",
+    )
+
+
+@pytest.mark.asyncio
+async def test_workout_log_without_text_opens_multiline_modal(adapter):
+    adapter._run_simple_slash = AsyncMock()
+    adapter._send_workout_input_modal = AsyncMock()
+    adapter._register_slash_commands()
+
+    interaction = SimpleNamespace()
+    await adapter._client.tree.commands["workout"](
+        interaction,
+        action="log",
+        text="",
+    )
+
+    adapter._send_workout_input_modal.assert_awaited_once_with(interaction, "log")
+    adapter._run_simple_slash.assert_not_awaited()
+
+
 # ------------------------------------------------------------------
 # Auto-registration from COMMAND_REGISTRY
 # ------------------------------------------------------------------
@@ -174,7 +260,7 @@ async def test_auto_registers_missing_gateway_commands(adapter):
 
     # These commands are gateway-available but were not in the original
     # hardcoded registration list — they should be auto-registered.
-    expected_auto = {"debug", "yolo", "profile"}
+    expected_auto = {"debug", "yolo", "profile", "workout"}
     for name in expected_auto:
         assert name in tree_names, f"/{name} should be auto-registered on Discord"
 
@@ -470,6 +556,8 @@ def test_build_slash_event_preserves_thread_context(adapter):
     assert event.source.chat_id == "555"
     assert event.source.chat_type == "thread"
     assert event.source.thread_id == "555"
+    assert event.source.parent_chat_id == "100"
+    assert event.source.guild_id == "1"
     assert "TestGuild" in event.source.chat_name
 
 
@@ -980,4 +1068,3 @@ def test_register_skill_command_autocomplete_filters_by_name_and_description(ada
     # (covered in other tests). The autocomplete filter itself is exercised
     # via direct function call in the real-discord integration path.
     assert skill_cmd.callback is not None
-

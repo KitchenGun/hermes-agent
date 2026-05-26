@@ -6162,6 +6162,11 @@ class GatewayRunner:
             if _cmd_def_inner and _cmd_def_inner.name == "kanban":
                 return await self._handle_kanban_command(event)
 
+            if _cmd_def_inner and _cmd_def_inner.name == "enqueue":
+                return await self._handle_enqueue_command(event)
+            if _cmd_def_inner and _cmd_def_inner.name == "queue-status":
+                return await self._handle_queue_status_command(event)
+
             # /goal is safe mid-run for status/pause/clear (inspection and
             # control-plane only — doesn't interrupt the running turn).
             # Setting a new goal text mid-run is rejected with the same
@@ -6482,6 +6487,11 @@ class GatewayRunner:
 
         if canonical == "kanban":
             return await self._handle_kanban_command(event)
+
+        if canonical == "enqueue":
+            return await self._handle_enqueue_command(event)
+        if canonical == "queue-status":
+            return await self._handle_queue_status_command(event)
 
         if canonical == "retry":
             return await self._handle_retry_command(event)
@@ -8295,9 +8305,68 @@ class GatewayRunner:
         return EphemeralReply(f"{header}{_tip_line}")
 
     async def _handle_profile_command(self, event: MessageEvent) -> str:
-        """Handle /profile — show active profile name and home directory."""
+        """Handle /profile — show active profile or weekly update workflow."""
         from hermes_constants import display_hermes_home
         from hermes_cli.profiles import get_active_profile_name
+
+        args = (event.get_command_args() or "").strip()
+        if args:
+            try:
+                from cron.profile_update import (
+                    get_profile_update_config,
+                    handle_profile_update_command,
+                    record_submitted_assets,
+                )
+
+                config = get_profile_update_config()
+                source = getattr(event, "source", None)
+                platform_value = getattr(getattr(source, "platform", None), "value", "")
+                if platform_value != "discord":
+                    return "Weekly profile update commands are only available from Discord."
+                chat_id = str(getattr(source, "chat_id", "") or "")
+                parent_chat_id = str(getattr(source, "parent_chat_id", "") or "")
+                if (
+                    config.control_channel_id
+                    and config.control_channel_id not in {chat_id, parent_chat_id}
+                ):
+                    return (
+                        "Weekly profile update commands are restricted to "
+                        f"Discord channel `{config.control_channel_id}`."
+                    )
+                command_parts = args.split()
+                command = command_parts[0].lower() if command_parts else "status"
+                is_approval_command = command in {
+                    "approve",
+                    "reject",
+                    "rerun",
+                    "start",
+                    "resume",
+                    "pause",
+                }
+                user_id = str(getattr(source, "user_id", "") or "")
+                user_id_alt = str(getattr(source, "user_id_alt", "") or "")
+                if is_approval_command:
+                    if not config.discord_allowed_user_ids:
+                        return (
+                            "Weekly profile update approvals require "
+                            "`weekly_profile_update.discord_allowed_user_ids`."
+                        )
+                    allowed_ids = set(config.discord_allowed_user_ids)
+                    if "*" not in allowed_ids and not allowed_ids.intersection(
+                        {user_id, user_id_alt}
+                    ):
+                        return (
+                            "You are not allowed to approve weekly profile "
+                            "update commands."
+                        )
+                if getattr(event, "media_urls", None):
+                    record_submitted_assets(event.media_urls, event.media_types, config)
+                return handle_profile_update_command(
+                    args, config, actor_user_id=user_id
+                )
+            except Exception as exc:
+                logger.exception("weekly profile update command failed")
+                return f"Weekly profile update command failed: {exc}"
 
         display = display_hermes_home()
         profile_name = get_active_profile_name()
@@ -8502,6 +8571,43 @@ class GatewayRunner:
         if len(output) > 3800:
             output = output[:3800] + "\n" + t("gateway.kanban.truncated_suffix")
         return output or t("gateway.kanban.no_output")
+
+    async def _handle_enqueue_command(self, event: MessageEvent) -> str:
+        """Handle /enqueue — create a safe-mode Kanban queue item."""
+        import asyncio
+        from hermes_cli.kanban_queue import run_enqueue_slash
+
+        source = event.source
+        platform = getattr(source, "platform", None)
+        platform_str = (
+            platform.value if hasattr(platform, "value") else str(platform or "unknown")
+        ).lower()
+        user_id = str(getattr(source, "user_id", "") or "") or "unknown"
+        try:
+            output = await asyncio.to_thread(
+                run_enqueue_slash,
+                event.text or "",
+                source=platform_str,
+                requested_by=user_id,
+            )
+        except Exception as exc:  # pragma: no cover - defensive
+            return f"enqueue: {exc}"
+        if len(output) > 3800:
+            output = output[:3800] + "\n" + t("gateway.kanban.truncated_suffix")
+        return output or "enqueue: no output"
+
+    async def _handle_queue_status_command(self, event: MessageEvent) -> str:
+        """Handle /queue-status — show current Kanban queue progress."""
+        import asyncio
+        from hermes_cli.kanban_queue import run_queue_status_slash
+
+        try:
+            output = await asyncio.to_thread(run_queue_status_slash, event.text or "")
+        except Exception as exc:  # pragma: no cover - defensive
+            return f"queue-status: {exc}"
+        if len(output) > 3800:
+            output = output[:3800] + "\n" + t("gateway.kanban.truncated_suffix")
+        return output or "queue-status: no output"
 
     async def _handle_status_command(self, event: MessageEvent) -> str:
         """Handle /status command."""

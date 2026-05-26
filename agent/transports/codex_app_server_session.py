@@ -140,6 +140,56 @@ def _classify_oauth_failure(*parts: str) -> Optional[str]:
     return None
 
 
+def _codex_user_input_items(user_input: Any) -> list[dict[str, Any]]:
+    """Normalize Hermes/OpenAI-style user input into codex app-server items."""
+    if isinstance(user_input, str):
+        return [{"type": "text", "text": user_input}]
+
+    if isinstance(user_input, list):
+        items: list[dict[str, Any]] = []
+        for part in user_input:
+            if isinstance(part, str):
+                if part:
+                    items.append({"type": "text", "text": part})
+                continue
+            if not isinstance(part, dict):
+                continue
+
+            ptype = str(part.get("type") or "").strip()
+            if ptype == "text":
+                text = part.get("text")
+                if text is not None:
+                    items.append({
+                        "type": "text",
+                        "text": text if isinstance(text, str) else str(text),
+                    })
+                continue
+
+            if ptype in {"image_url", "input_image", "image"}:
+                raw = part.get("url") if ptype == "image" else part.get("image_url")
+                if isinstance(raw, dict):
+                    raw = raw.get("url")
+                if not isinstance(raw, str) or not raw:
+                    continue
+                if raw.startswith("file://"):
+                    from urllib.parse import unquote
+                    items.append({"type": "localImage", "path": unquote(raw[7:])})
+                elif os.path.isabs(raw):
+                    items.append({"type": "localImage", "path": raw})
+                else:
+                    items.append({"type": "image", "url": raw})
+                continue
+
+            if ptype in {"localImage", "local_image"}:
+                path = part.get("path")
+                if isinstance(path, str) and path:
+                    items.append({"type": "localImage", "path": path})
+
+        return items or [{"type": "text", "text": ""}]
+
+    return [{"type": "text", "text": str(user_input)}]
+
+
 @dataclass
 class _ServerRequestRouting:
     """Default policies for codex-side approval requests when no interactive
@@ -327,7 +377,7 @@ class CodexAppServerSession:
 
     def run_turn(
         self,
-        user_input: str,
+        user_input: Any,
         *,
         turn_timeout: float = 600.0,
         notification_poll_timeout: float = 0.25,
@@ -365,14 +415,15 @@ class CodexAppServerSession:
         self._interrupt_event.clear()
         projector = CodexEventProjector()
 
-        # Send turn/start with the user input. Text-only for now (codex
-        # supports rich content but Hermes' text path is the common case).
+        # Send turn/start with the user input. Hermes may pass either plain
+        # text or OpenAI-style multimodal content parts; codex app-server uses
+        # its own text/image/localImage item shape.
         try:
             ts = self._client.request(
                 "turn/start",
                 {
                     "threadId": self._thread_id,
-                    "input": [{"type": "text", "text": user_input}],
+                    "input": _codex_user_input_items(user_input),
                 },
                 timeout=10,
             )

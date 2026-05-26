@@ -39,7 +39,11 @@ if _SCRIPTS_DIR not in sys.path:
 from _hermes_home import get_hermes_home
 
 HERMES_HOME = get_hermes_home()
-TOKEN_PATH = HERMES_HOME / "google_token.json"
+TOKEN_PATH = Path(
+    os.getenv("GOOGLE_WORKSPACE_TOKEN_PATH")
+    or os.getenv("GOOGLE_TOKEN_PATH")
+    or HERMES_HOME / "google_workspace_token.json"
+).expanduser()
 CLIENT_SECRET_PATH = HERMES_HOME / "google_client_secret.json"
 
 SCOPES = [

@@ -7588,6 +7588,14 @@ class HermesCLI:
         if output:
             print(output)
 
+    def _handle_enqueue_command(self, cmd: str):
+        """Handle /enqueue — create a triage Kanban queue item."""
+        from hermes_cli.kanban_queue import run_enqueue_slash
+
+        output = run_enqueue_slash(cmd, source="cli", requested_by="user")
+        if output:
+            print(output)
+
     def _handle_skills_command(self, cmd: str):
         """Handle /skills slash command — delegates to hermes_cli.skills_hub."""
         from hermes_cli.skills_hub import handle_skills_slash
@@ -7863,6 +7871,8 @@ class HermesCLI:
             self._handle_curator_command(cmd_original)
         elif canonical == "kanban":
             self._handle_kanban_command(cmd_original)
+        elif canonical == "enqueue":
+            self._handle_enqueue_command(cmd_original)
         elif canonical == "skills":
             with self._busy_command(self._slow_command_status(cmd_original)):
                 self._handle_skills_command(cmd_original)

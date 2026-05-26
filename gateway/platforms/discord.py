@@ -85,6 +85,53 @@ def _clean_discord_id(entry: str) -> str:
     return entry.strip()
 
 
+def _is_pending_workout_thread_id(thread_id: str | None) -> bool:
+    if not thread_id:
+        return False
+    try:
+        from hermes_constants import get_hermes_home
+
+        state_path = get_hermes_home() / "cron" / "workout_weekly_state.json"
+        if not state_path.exists():
+            return False
+        data = json.loads(state_path.read_text(encoding="utf-8"))
+        active = {"pending", "draft_created", "draft_posted", "draft_updated", "waiting_confirmation", "confirmed"}
+        for week in (data.get("weeks") or {}).values():
+            if str(week.get("discord_thread_id") or "") == str(thread_id) and str(week.get("status") or "") in active:
+                return True
+    except Exception:
+        logger.debug("Failed to inspect workout weekly thread state", exc_info=True)
+    return False
+
+
+_WORKOUT_TEXT_COMMAND_RE = re.compile(
+    r"^\s*/?workout\s+(?:log|inbody|recent|today|undo|help)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_workout_text_command(text: str | None) -> bool:
+    return bool(_WORKOUT_TEXT_COMMAND_RE.match(text or ""))
+
+
+def _configured_workout_channel_id() -> str:
+    configured = (os.getenv("WORKOUT_DISCORD_CHANNEL_ID") or os.getenv("DISCORD_WORKOUT_CHANNEL_ID") or "").strip()
+    if configured:
+        return configured
+    try:
+        from cron.workout import get_workout_config
+
+        return (get_workout_config().discord_channel_id or "").strip()
+    except Exception:
+        logger.debug("Failed to inspect workout Discord channel config", exc_info=True)
+        return ""
+
+
+def _is_workout_text_command_for_discord_channel(text: str | None, channel_ids: set[str]) -> bool:
+    configured = _configured_workout_channel_id()
+    return bool(configured and configured in channel_ids and _is_workout_text_command(text))
+
+
 def check_discord_requirements() -> bool:
     """Check if Discord dependencies are available.
 
@@ -807,8 +854,13 @@ class DiscordAdapter(BasePlatformAdapter):
                         _channel_ids = {_channel_id}
                         if _parent_id:
                             _channel_ids.add(_parent_id)
+                        _workout_text_command = _is_workout_text_command_for_discord_channel(
+                            getattr(message, "content", ""),
+                            _channel_ids,
+                        )
                         if "*" not in _free_channels and not (_channel_ids & _free_channels):
-                            return
+                            if not _workout_text_command:
+                                return
 
                 await self._handle_message(message)
 
@@ -2858,6 +2910,42 @@ class DiscordAdapter(BasePlatformAdapter):
         # Discord markdown is fairly standard, no special escaping needed
         return content
 
+    async def _send_workout_input_modal(self, interaction: discord.Interaction, action: str) -> None:
+        """Collect multiline workout details via a Discord modal.
+
+        Discord slash-command options are awkward for multiline logs: after
+        choosing ``action: log``, bare new lines are not part of any option and
+        Discord may refuse to submit.  A modal gives the user a real textarea
+        while still dispatching the existing ``/workout <action> <text>`` path.
+        """
+        action = (action or "help").strip().lower()
+        if action not in {"log", "inbody"}:
+            await self._run_simple_slash(interaction, f"/workout {action}".strip())
+            return
+
+        label = "운동 기록" if action == "log" else "인바디 기록"
+        placeholder = (
+            "예:\n토요일\n9시부터 오후1시\n에어소프트"
+            if action == "log"
+            else "예:\n체중: 78.1kg\n골격근량: 30.5kg\n체지방률: 30.7%\n메모: 인바디 사진 입력"
+        )
+        adapter = self
+
+        class WorkoutInputModal(discord.ui.Modal, title=label):
+            details = discord.ui.TextInput(
+                label="내용",
+                style=discord.TextStyle.paragraph,
+                required=True,
+                max_length=1800,
+                placeholder=placeholder,
+            )
+
+            async def on_submit(self, modal_interaction: discord.Interaction) -> None:
+                text = str(self.details.value or "").strip()
+                await adapter._run_simple_slash(modal_interaction, f"/workout {action} {text}".strip())
+
+        await interaction.response.send_modal(WorkoutInputModal())
+
     async def _run_simple_slash(
         self,
         interaction: discord.Interaction,
@@ -3056,6 +3144,78 @@ class DiscordAdapter(BasePlatformAdapter):
         @discord.app_commands.describe(prompt="The prompt to run in the background")
         async def slash_background(interaction: discord.Interaction, prompt: str):
             await self._run_simple_slash(interaction, f"/background {prompt}", "Background task started~")
+
+        @tree.command(name="profile", description="Manage the weekly profile update workflow")
+        @discord.app_commands.describe(
+            action="Profile workflow action",
+            target="Approval or rejection target",
+            platform="Publish platform for final approval",
+        )
+        @discord.app_commands.choices(
+            action=[
+                discord.app_commands.Choice(name="status", value="status"),
+                discord.app_commands.Choice(name="start", value="start"),
+                discord.app_commands.Choice(name="resume", value="resume"),
+                discord.app_commands.Choice(name="assets", value="assets"),
+                discord.app_commands.Choice(name="approve", value="approve"),
+                discord.app_commands.Choice(name="reject", value="reject"),
+                discord.app_commands.Choice(name="rerun", value="rerun"),
+                discord.app_commands.Choice(name="pause", value="pause"),
+            ],
+            target=[
+                discord.app_commands.Choice(name="draft", value="draft"),
+                discord.app_commands.Choice(name="assets", value="assets"),
+                discord.app_commands.Choice(name="publish", value="publish"),
+                discord.app_commands.Choice(name="github", value="github"),
+                discord.app_commands.Choice(name="linkedin", value="linkedin"),
+                discord.app_commands.Choice(name="facebook", value="facebook"),
+                discord.app_commands.Choice(name="instagram", value="instagram"),
+            ],
+            platform=[
+                discord.app_commands.Choice(name="linkedin", value="linkedin"),
+                discord.app_commands.Choice(name="facebook", value="facebook"),
+                discord.app_commands.Choice(name="instagram", value="instagram"),
+                discord.app_commands.Choice(name="all", value="all"),
+            ],
+        )
+        async def slash_profile(
+            interaction: discord.Interaction,
+            action: str = "status",
+            target: str = "",
+            platform: str = "",
+        ):
+            parts = ["/profile", action]
+            if target:
+                parts.append(target)
+            if platform:
+                parts.append(platform)
+            await self._run_simple_slash(interaction, " ".join(parts).strip())
+
+        @tree.command(name="workout", description="Log workouts, InBody metrics, and planner records")
+        @discord.app_commands.describe(
+            action="Workout action",
+            text="Details for log or inbody actions",
+        )
+        @discord.app_commands.choices(
+            action=[
+                discord.app_commands.Choice(name="help", value="help"),
+                discord.app_commands.Choice(name="log", value="log"),
+                discord.app_commands.Choice(name="inbody", value="inbody"),
+                discord.app_commands.Choice(name="today", value="today"),
+                discord.app_commands.Choice(name="recent", value="recent"),
+                discord.app_commands.Choice(name="undo", value="undo"),
+            ],
+        )
+        async def slash_workout(
+            interaction: discord.Interaction,
+            action: str = "help",
+            text: str = "",
+        ):
+            action = (action or "help").strip().lower()
+            if action in {"log", "inbody"} and not (text or "").strip():
+                await self._send_workout_input_modal(interaction, action)
+                return
+            await self._run_simple_slash(interaction, f"/workout {action} {text}".strip())
 
         # ── Auto-register any gateway-available commands not yet on the tree ──
         # This ensures new commands added to COMMAND_REGISTRY in
@@ -3410,27 +3570,35 @@ class DiscordAdapter(BasePlatformAdapter):
 
     def _build_slash_event(self, interaction: discord.Interaction, text: str) -> MessageEvent:
         """Build a MessageEvent from a Discord slash command interaction."""
-        is_dm = isinstance(interaction.channel, discord.DMChannel)
-        is_thread = isinstance(interaction.channel, discord.Thread)
+        channel = interaction.channel
+        is_dm = isinstance(channel, discord.DMChannel)
+        is_thread = isinstance(channel, discord.Thread)
         thread_id = None
+        parent_chat_id = None
 
         if is_dm:
             chat_type = "dm"
         elif is_thread:
             chat_type = "thread"
             thread_id = str(interaction.channel_id)
+            parent_obj = getattr(channel, "parent", None)
+            parent_chat_id = (
+                str(getattr(channel, "parent_id", "") or getattr(parent_obj, "id", "") or "")
+                or None
+            )
         else:
             chat_type = "group"
 
         chat_name = ""
-        if not is_dm and hasattr(interaction.channel, "name"):
-            chat_name = interaction.channel.name
-            if hasattr(interaction.channel, "guild") and interaction.channel.guild:
-                chat_name = f"{interaction.channel.guild.name} / #{chat_name}"
+        if not is_dm and hasattr(channel, "name"):
+            chat_name = channel.name
+            if hasattr(channel, "guild") and channel.guild:
+                chat_name = f"{channel.guild.name} / #{chat_name}"
 
         # Get channel topic (if available).
         # For forum threads, inherit the parent forum's topic.
-        chat_topic = self._get_effective_topic(interaction.channel, is_thread=is_thread)
+        chat_topic = self._get_effective_topic(channel, is_thread=is_thread)
+        guild = getattr(interaction, "guild", None) or getattr(channel, "guild", None)
 
         source = self.build_source(
             chat_id=str(interaction.channel_id),
@@ -3440,6 +3608,8 @@ class DiscordAdapter(BasePlatformAdapter):
             user_name=interaction.user.display_name,
             thread_id=thread_id,
             chat_topic=chat_topic,
+            guild_id=str(getattr(guild, "id", "") or "") or None,
+            parent_chat_id=parent_chat_id,
         )
 
         msg_type = MessageType.COMMAND if text.startswith("/") else MessageType.TEXT
@@ -4453,19 +4623,23 @@ class DiscordAdapter(BasePlatformAdapter):
                 or bool(channel_ids & free_channels)
                 or is_voice_linked_channel
             )
+            is_workout_text_command = _is_workout_text_command_for_discord_channel(raw_content, channel_ids)
 
             # Skip the mention check if the message is in a thread where
             # the bot has previously participated (auto-created or replied in)
             # — UNLESS thread_require_mention is enabled, in which case threads
             # are gated the same as channels.  Useful when multiple bots share
             # a thread.
+            workout_managed_thread = is_thread and _is_pending_workout_thread_id(thread_id)
+            if workout_managed_thread and thread_id:
+                self._threads.mark(thread_id)
             in_bot_thread = (
                 is_thread
-                and thread_id in self._threads
+                and (thread_id in self._threads or workout_managed_thread)
                 and not self._discord_thread_require_mention()
             )
 
-            if require_mention and not is_free_channel and not in_bot_thread:
+            if require_mention and not is_free_channel and not in_bot_thread and not is_workout_text_command:
                 if self._client.user not in message.mentions and not mention_prefix:
                     return
         # Auto-thread: when enabled, automatically create a thread for every
@@ -4476,7 +4650,7 @@ class DiscordAdapter(BasePlatformAdapter):
         if not is_thread and not isinstance(message.channel, discord.DMChannel):
             no_thread_channels_raw = os.getenv("DISCORD_NO_THREAD_CHANNELS", "")
             no_thread_channels = {ch.strip() for ch in no_thread_channels_raw.split(",") if ch.strip()}
-            skip_thread = bool(channel_ids & no_thread_channels) or is_free_channel
+            skip_thread = bool(channel_ids & no_thread_channels) or is_free_channel or is_workout_text_command
             auto_thread = os.getenv("DISCORD_AUTO_THREAD", "true").lower() in {"true", "1", "yes"}
             is_reply_message = getattr(message, "type", None) == discord.MessageType.reply
             if auto_thread and not skip_thread and not is_voice_linked_channel and not is_reply_message:

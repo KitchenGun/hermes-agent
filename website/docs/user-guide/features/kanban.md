@@ -206,6 +206,135 @@ the old standalone daemon alive for one release cycle, but running both
 a gateway-embedded dispatcher AND a standalone daemon against the same
 `kanban.db` causes claim races and is not supported.
 
+## Kanban Queue Watchdog Runbook
+
+The queue watchdog is the safe automation path for queued Kanban work:
+`/enqueue` creates a standardized triage card, `queue-watchdog --dry-run`
+inspects the board without side effects, `--safe-report` writes a status
+comment on the currently running task, and `--scheduler-safe-defaults`
+installs the same safe report path as a no-agent cron job. Managed dispatch
+is a separate opt-in mode and should be tested on a non-production board
+before use.
+
+### Enqueue a request
+
+Use `/enqueue` from chat, or the equivalent slash/CLI integration, to add a
+request to the queue:
+
+```text
+/enqueue priority:high repo:hermes assignee:ops Review nightly queue health
+```
+
+The created card includes `Original Request`, `Goal`, `Queue Policy`, and
+`Acceptance Criteria` sections. New queue cards start at `0%` progress based
+on unchecked acceptance criteria, and duplicate enqueue requests are deduped
+by idempotency key instead of creating a second card.
+
+### Dry-run first
+
+```bash
+python -m hermes_cli.main kanban queue-watchdog --dry-run
+```
+
+Dry-run is read-only: it must not dispatch workers, write throttle state,
+append Kanban comments, or send Discord messages. Use it to inspect the
+planned actions, current running task, stale tasks, due scheduled candidates,
+and reporter preview before enabling any scheduled job.
+
+### Safe report
+
+```bash
+python -m hermes_cli.main kanban queue-watchdog --safe-report --mode safe
+```
+
+Safe report only appends a queue report comment to the currently running
+task. It does not promote, dispatch, block, unblock, complete, archive, or
+otherwise mutate task status. Repeated identical reports are suppressed, and
+the persistent throttle state prevents duplicate external notifications.
+
+### Discord notifications
+
+```bash
+python -m hermes_cli.main kanban queue-watchdog --safe-report --notify-discord
+```
+
+Discord delivery is opt-in. Without `--notify-discord`, the watchdog does not
+call the Discord sender. Dry-run never sends Discord messages, even if the
+flag is present. Reporter errors are redacted before they are surfaced.
+
+### Scheduler defaults
+
+Safe scheduler installation creates a no-agent cron job named
+`queue-watchdog-safe`:
+
+```bash
+hermes kanban queue-watchdog --scheduler-safe-defaults
+```
+
+The generated cron script runs `--safe-report --mode safe`; it does not
+include managed dispatch, and Discord remains disabled unless
+`--notify-discord` is passed at scheduler creation time.
+
+Before treating the safe scheduler as production-ready, check:
+
+- `hermes cron list` shows `queue-watchdog-safe` enabled on the expected profile.
+- A manual `python -m hermes_cli.main kanban queue-watchdog --dry-run` reports the expected board, no applied actions, and no Discord send.
+- The cron output shows the no-agent script path can import `hermes_cli.kanban_queue`; if it cannot, verify the Python executable, working directory, virtualenv, and `PYTHONPATH` used by the scheduler subprocess.
+- `git status --short` has no unrelated release-blocking worktree changes, or those changes have an owner and rollback plan.
+
+Managed scheduler installation is intentionally gated:
+
+```text
+queue.scheduler_default_mode: managed 설정 후
+hermes kanban queue-watchdog --scheduler-managed-defaults
+```
+
+Only use managed defaults after dry-run validation on a test board. Managed
+mode can promote one due scheduled item or dispatch at most one ready task
+when no task is already running. Do not run managed dispatch against the
+primary production board until the board, assignee profiles, and workspace
+paths have been checked.
+
+Managed scheduler pre-flight checks:
+
+- Validate on a test board first; do not point the first run at the operating board.
+- Keep `queue.scheduler_default_mode: managed`, `queue.max_running: 1`, and the queue watchdog lock enabled.
+- Confirm no task is already `running`; managed dispatch must hold when a running task exists.
+- Use `--notify-discord` only after the safe report path has already been verified. Without that flag, no Discord delivery is attempted.
+- Review generated cron output for sanitized summaries only. Do not paste secrets, tokens, auth files, cookies, sessions, webhook URLs, channel IDs, database connection details, personal data, or raw sensitive logs into tickets or chat.
+
+### State and locks
+
+- Execution lock: `~/.hermes/cache/queue-watchdog.lock`
+- Reporter throttle state: `~/.hermes/cache/queue-reporter-throttle.json`
+- Reporter throttle lock: `~/.hermes/cache/.queue-reporter-throttle.json.lock`
+
+Profile-specific Hermes homes use the profile's `~/.hermes` equivalent.
+Active locks cause a second watchdog invocation to exit safely. Stale lock
+owners are reclaimed only after the configured stale-lock window.
+
+### Duplicate alert policy
+
+Reports are deduped by event key. Progress events are percent-sensitive,
+warnings and errors use throttle windows, and one-shot events such as task
+started or dispatch started are not repeatedly emitted. Identical Kanban
+comments from `queue-watchdog` are suppressed by comparing the latest
+watchdog comment body.
+
+### Failure response
+
+If the safe scheduler stops producing reports, run the dry-run command
+manually and check whether the execution lock or reporter throttle lock is
+active. If the no-agent cron job fails, inspect the cron output for the job
+without pasting secrets, tokens, auth files, cookies, webhook URLs, channel
+IDs, or raw sensitive logs into chat. If a worker is stuck, use Kanban
+comments, `block`, `unblock`, or `reclaim` rather than editing the database.
+
+When using queue watchdogs alongside goal management, pause or clear goals
+only after checking the running Kanban card. A paused goal can leave the
+card running until the worker reports, blocks, or is reclaimed by normal
+Kanban controls.
+
 ### Idempotent create (for automation / webhooks)
 
 ```bash

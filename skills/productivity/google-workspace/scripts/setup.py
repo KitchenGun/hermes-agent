@@ -38,9 +38,13 @@ if _SCRIPTS_DIR not in sys.path:
 from _hermes_home import display_hermes_home, get_hermes_home
 
 HERMES_HOME = get_hermes_home()
-TOKEN_PATH = HERMES_HOME / "google_token.json"
+TOKEN_PATH = Path(
+    os.getenv("GOOGLE_WORKSPACE_TOKEN_PATH")
+    or os.getenv("GOOGLE_TOKEN_PATH")
+    or HERMES_HOME / "google_workspace_token.json"
+).expanduser()
 CLIENT_SECRET_PATH = HERMES_HOME / "google_client_secret.json"
-PENDING_AUTH_PATH = HERMES_HOME / "google_oauth_pending.json"
+PENDING_AUTH_PATH = TOKEN_PATH.with_name(f"{TOKEN_PATH.stem}_oauth_pending.json")
 
 SCOPES = [
     "https://www.googleapis.com/auth/gmail.readonly",
@@ -55,10 +59,22 @@ SCOPES = [
 
 REQUIRED_PACKAGES = ["google-api-python-client", "google-auth-oauthlib", "google-auth-httplib2"]
 
-# OAuth redirect for "out of band" manual code copy flow.
-# Google deprecated OOB, so we use a localhost redirect and tell the user to
-# copy the code from the browser's URL bar (or the page body).
-REDIRECT_URI = "http://localhost:1"
+def _default_redirect_uri() -> str:
+    """Use the OAuth client's first localhost redirect when available."""
+    try:
+        data = json.loads(CLIENT_SECRET_PATH.read_text())
+    except Exception:
+        data = {}
+    client = data.get("installed") or data.get("web") or {}
+    for uri in client.get("redirect_uris", []) or []:
+        if str(uri).startswith("http://localhost"):
+            return str(uri)
+    return "http://localhost"
+
+
+# OAuth redirect for manual code copy flow. Google deprecated OOB, so we use
+# the localhost redirect registered on the OAuth client and ask for the URL bar.
+REDIRECT_URI = os.getenv("GOOGLE_WORKSPACE_REDIRECT_URI", "").strip() or _default_redirect_uri()
 
 
 def _normalize_authorized_user_payload(payload: dict) -> dict:
@@ -387,7 +403,7 @@ def exchange_auth_code(code: str):
     TOKEN_PATH.write_text(json.dumps(token_payload, indent=2))
     PENDING_AUTH_PATH.unlink(missing_ok=True)
     print(f"OK: Authenticated. Token saved to {TOKEN_PATH}")
-    print(f"Profile-scoped token location: {display_hermes_home()}/google_token.json")
+    print(f"Profile-scoped token location: {TOKEN_PATH}")
 
 
 def revoke():

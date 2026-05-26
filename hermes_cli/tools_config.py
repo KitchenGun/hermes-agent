@@ -1174,6 +1174,21 @@ def _get_platform_tools(
     else:
         enabled_toolsets.update(explicit_mcp_servers)
 
+    # Built-in persistent memory is controlled by the top-level ``memory``
+    # config and the global ``agent.disabled_toolsets`` kill switch.  Older or
+    # hand-edited Discord platform_toolsets can omit ``memory`` even though
+    # memory_enabled/user_profile_enabled are true, leaving gateway agents with
+    # memory injected but no official memory tool to update it.  Keep Discord
+    # aligned with the Persistent Memory contract by exposing the memory
+    # toolset whenever either built-in store is enabled; the disabled_toolsets
+    # subtraction below still wins.
+    memory_cfg = config.get("memory") or {}
+    if platform == "discord" and (
+        _parse_enabled_flag(memory_cfg.get("memory_enabled"), default=True)
+        or _parse_enabled_flag(memory_cfg.get("user_profile_enabled"), default=True)
+    ):
+        enabled_toolsets.add("memory")
+
     # Honor agent.disabled_toolsets from config.yaml — allows users to
     # globally suppress specific toolsets (e.g. "memory") across all
     # platforms without per-platform toolset configuration.  This runs

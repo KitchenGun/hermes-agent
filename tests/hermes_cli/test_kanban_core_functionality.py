@@ -3177,6 +3177,7 @@ def test_config_default_dispatch_in_gateway_is_true():
     assert isinstance(interval, (int, float)) and interval >= 1, (
         f"dispatch_interval_seconds must be a positive number, got {interval!r}"
     )
+    assert kanban.get("max_spawn") == 1
 
 
 def test_check_dispatcher_presence_silent_when_gateway_running(monkeypatch):

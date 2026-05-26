@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Hermes Kanban Heartbeat Inspector Response",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "inspector",
+    "actual_codex_invoked",
+    "board",
+    "mode",
+    "checked_at",
+    "summary",
+    "queue_status",
+    "current_task",
+    "actions_planned",
+    "dispatch_recommendation",
+    "needs_user",
+    "report"
+  ],
+  "properties": {
+    "inspector": {
+      "type": "string",
+      "const": "codex-kanban-heartbeat-inspector"
+    },
+    "actual_codex_invoked": {
+      "type": "boolean"
+    },
+    "board": {
+      "type": "string"
+    },
+    "mode": {
+      "type": "string",
+      "enum": ["dry-run", "safe", "managed", "autonomous"]
+    },
+    "checked_at": {
+      "type": "string"
+    },
+    "summary": {
+      "type": "string"
+    },
+    "queue_status": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["total", "scheduled", "triage", "todo_ready", "running", "blocked", "done"],
+      "properties": {
+        "total": {"type": "integer"},
+        "scheduled": {"type": "integer"},
+        "triage": {"type": "integer"},
+        "todo_ready": {"type": "integer"},
+        "running": {"type": "integer"},
+        "blocked": {"type": "integer"},
+        "done": {"type": "integer"}
+      }
+    },
+    "current_task": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["task_id", "title", "status", "progress"],
+      "properties": {
+        "task_id": {"type": ["string", "null"]},
+        "title": {"type": ["string", "null"]},
+        "status": {"type": ["string", "null"]},
+        "progress": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["completed", "total", "percent", "bar", "source"],
+          "properties": {
+            "completed": {"type": "integer"},
+            "total": {"type": "integer"},
+            "percent": {"type": "integer"},
+            "bar": {"type": "string"},
+            "source": {"type": "string"}
+          }
+        }
+      }
+    },
+    "actions_planned": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "action",
+          "task_id",
+          "title",
+          "reason",
+          "status",
+          "schedule",
+          "last_heartbeat_at",
+          "fail_count",
+          "progress"
+        ],
+        "properties": {
+          "action": {"type": "string"},
+          "task_id": {"type": ["string", "null"]},
+          "title": {"type": ["string", "null"]},
+          "reason": {"type": ["string", "null"]},
+          "status": {"type": ["string", "null"]},
+          "schedule": {"type": ["string", "null"]},
+          "last_heartbeat_at": {"type": ["string", "null"]},
+          "fail_count": {"type": ["integer", "null"]},
+          "progress": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["completed", "total", "percent", "bar", "source"],
+            "properties": {
+              "completed": {"type": "integer"},
+              "total": {"type": "integer"},
+              "percent": {"type": "integer"},
+              "bar": {"type": "string"},
+              "source": {"type": "string"}
+            }
+          }
+        }
+      }
+    },
+    "dispatch_recommendation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["should_dispatch", "task_id", "reason"],
+      "properties": {
+        "should_dispatch": {"type": "boolean"},
+        "task_id": {"type": ["string", "null"]},
+        "reason": {"type": "string"}
+      }
+    },
+    "needs_user": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["reason", "task_id", "title", "detail"],
+        "properties": {
+          "reason": {"type": "string"},
+          "task_id": {"type": ["string", "null"]},
+          "title": {"type": ["string", "null"]},
+          "detail": {"type": ["string", "null"]}
+        }
+      }
+    },
+    "report": {
+      "type": "string"
+    }
+  }
+}

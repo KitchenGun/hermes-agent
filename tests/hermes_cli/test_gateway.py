@@ -30,6 +30,16 @@ def _install_fake_gateway_run(monkeypatch, start_gateway):
     )
 
 
+def test_user_local_paths_include_hermes_node_bin(tmp_path):
+    home = tmp_path / "home"
+    hermes_node_bin = home / ".hermes" / "node" / "bin"
+    hermes_node_bin.mkdir(parents=True)
+
+    paths = gateway._build_user_local_paths(home, [])
+
+    assert str(hermes_node_bin) in paths
+
+
 def test_run_gateway_exits_cleanly_on_keyboard_interrupt(monkeypatch, capsys):
     calls = []
 

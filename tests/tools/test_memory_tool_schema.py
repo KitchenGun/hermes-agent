@@ -47,3 +47,14 @@ def test_memory_schema_is_well_formed():
 
 def test_memory_schema_is_json_serializable():
     json.dumps(MEMORY_SCHEMA)
+
+
+def test_memory_schema_documents_korean_triggers_and_targets():
+    description = MEMORY_SCHEMA["description"]
+    assert "기억해라" in description
+    assert "메모리에 넣어라" in description
+    assert "'user'" in description
+    assert "language/tone/response preferences" in description
+    assert "'memory'" in description
+    assert "operational knowledge" in description
+    assert "next session" in description

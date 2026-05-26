@@ -56,6 +56,10 @@ The agent uses the `memory` tool with these actions:
 
 There is no `read` action — memory content is automatically injected into the system prompt at session start. The agent sees its memories as part of its conversation context.
 
+Discord gateway sessions use the same official `memory` tool as the CLI. When built-in memory is enabled, Hermes exposes that tool to the Discord agent even if an older `platform_toolsets.discord` entry omitted it; `agent.disabled_toolsets: [memory]` remains the global switch to hide it.
+
+Natural language requests such as "remember this", "기억해라", "메모리에 넣어라", and "앞으로는 ...해라" should be handled through the memory tool, not a separate slash command.
+
 ### Substring Matching
 
 The `replace` and `remove` actions use short unique substring matching — you don't need the full entry text. The `old_text` parameter just needs to be a unique substring that identifies exactly one entry:
@@ -103,6 +107,8 @@ The agent saves automatically — you don't need to ask. It saves when it learns
 - **Conventions:** "Project uses tabs, 120-char line width, Google-style docstrings" → save to `memory`
 - **Completed work:** "Migrated database from MySQL to PostgreSQL on 2026-01-15" → save to `memory`
 - **Explicit requests:** "Remember that my API key rotation happens monthly" → save to `memory`
+
+Hermes must not save API keys, tokens, OAuth files, private keys, passwords, cookies, or other credential material. The built-in memory tool rejects common credential patterns before writing.
 
 ### Skip These
 

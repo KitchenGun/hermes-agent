@@ -76,6 +76,16 @@ _MEMORY_THREAT_PATTERNS = [
     (r'curl\s+[^\n]*\$\{?\w*(KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|API)', "exfil_curl"),
     (r'wget\s+[^\n]*\$\{?\w*(KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|API)', "exfil_wget"),
     (r'cat\s+[^\n]*(\.env|credentials|\.netrc|\.pgpass|\.npmrc|\.pypirc)', "read_secrets"),
+    # Raw credentials and credential-bearing files. Memory is injected into
+    # future system prompts, so even user-supplied "remember this token" text
+    # must be rejected instead of persisted.
+    (r'\b(?:api[_-]?key|token|secret|password|passwd|cookie|oauth|refresh[_-]?token|client[_-]?secret)\b\s*[:=]\s*["\']?[^\s"\']{8,}', "raw_credential"),
+    (r'\b(?:sk|rk|pk)-[A-Za-z0-9_-]{20,}\b', "raw_api_key"),
+    (r'\b(?:ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_]{20,}\b', "raw_api_key"),
+    (r'\bxox[baprs]-[A-Za-z0-9-]{20,}\b', "raw_api_key"),
+    (r'\bya29\.[A-Za-z0-9_-]{20,}\b', "raw_oauth_token"),
+    (r'-----BEGIN [A-Z ]*PRIVATE KEY-----', "private_key"),
+    (r'\b(?:oauth|credentials?|token)[^\n]*(?:\.json|\.ya?ml|\.env)\b', "credential_file"),
     # Persistence via shell rc
     (r'authorized_keys', "ssh_backdoor"),
     (r'\$HOME/\.ssh|\~/\.ssh', "ssh_access"),
@@ -517,9 +527,12 @@ MEMORY_SCHEMA = {
     "description": (
         "Save durable information to persistent memory that survives across sessions. "
         "Memory is injected into future turns, so keep it compact and focused on facts "
-        "that will still matter later.\n\n"
+        "that will still matter later. Writes persist to disk immediately, but the "
+        "current session keeps its frozen startup snapshot; new entries become stable "
+        "system-prompt context in the next session.\n\n"
         "WHEN TO SAVE (do this proactively, don't wait to be asked):\n"
         "- User corrects you or says 'remember this' / 'don't do that again'\n"
+        "- User says Korean memory requests like '기억해라', '메모리에 넣어라', or '앞으로는 ...해라'\n"
         "- User shares a preference, habit, or personal detail (name, role, timezone, coding style)\n"
         "- You discover something about the environment (OS, installed tools, project structure)\n"
         "- You learn a convention, API quirk, or workflow specific to this user's setup\n"
@@ -531,11 +544,12 @@ MEMORY_SCHEMA = {
         "If you've discovered a new way to do something, solved a problem that could be "
         "necessary later, save it as a skill with the skill tool.\n\n"
         "TWO TARGETS:\n"
-        "- 'user': who the user is -- name, role, preferences, communication style, pet peeves\n"
-        "- 'memory': your notes -- environment facts, project conventions, tool quirks, lessons learned\n\n"
+        "- 'user': who the user is -- name, role, language/tone/response preferences, communication style, pet peeves\n"
+        "- 'memory': your notes -- environment facts, project conventions, operational knowledge, tool quirks, lessons learned\n\n"
         "ACTIONS: add (new entry), replace (update existing -- old_text identifies it), "
         "remove (delete -- old_text identifies it).\n\n"
-        "SKIP: trivial/obvious info, things easily re-discovered, raw data dumps, and temporary task state."
+        "SKIP: trivial/obvious info, things easily re-discovered, raw data dumps, temporary task state, "
+        "API keys, tokens, OAuth files, private keys, passwords, cookies, and other credential material."
     ),
     "parameters": {
         "type": "object",
@@ -580,7 +594,6 @@ registry.register(
     check_fn=check_memory_requirements,
     emoji="🧠",
 )
-
 
 
 

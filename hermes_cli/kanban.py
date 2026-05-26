@@ -313,6 +313,25 @@ def build_parser(parent_subparsers: argparse._SubParsersAction) -> argparse.Argu
     p_show.add_argument("task_id")
     p_show.add_argument("--json", action="store_true")
 
+    # --- queue-status ---
+    p_queue_status = sub.add_parser(
+        "queue-status",
+        aliases=["qstatus"],
+        help="Show the current queue progress summary",
+    )
+    p_queue_status.add_argument(
+        "board_arg",
+        nargs="?",
+        default=None,
+        help="Optional board slug. Same as the global --board flag.",
+    )
+    p_queue_status.add_argument(
+        "--no-log",
+        action="store_true",
+        help="Hide recent worker log lines from the summary",
+    )
+    p_queue_status.add_argument("--json", action="store_true")
+
     # --- assign ---
     p_assign = sub.add_parser("assign", help="Assign or reassign a task")
     p_assign.add_argument("task_id")
@@ -456,6 +475,43 @@ def build_parser(parent_subparsers: argparse._SubParsersAction) -> argparse.Argu
                         help=f"Auto-block a task after this many consecutive non-success attempts "
                              f"(spawn_failed, timed_out, or crashed; default: {kb.DEFAULT_SPAWN_FAILURE_LIMIT})")
     p_disp.add_argument("--json", action="store_true")
+
+    # --- queue watchdog (safe vertical slice) ---
+    p_qw = sub.add_parser(
+        "queue-watchdog",
+        help="Inspect the queue and print planned actions (dry-run first)",
+    )
+    p_qw.add_argument("--dry-run", action="store_true",
+                      help="Required: print planned actions without mutating Kanban")
+    p_qw.add_argument("--safe-report", action="store_true",
+                      help="Safe mode only: append a queue report comment to the running task")
+    p_qw.add_argument("--managed-apply", action="store_true",
+                      help="Managed mode only: apply one conservative queue action")
+    p_qw.add_argument("--notify-discord", action="store_true",
+                      help="Send the queue reporter preview to Discord; never active in --dry-run")
+    p_qw.add_argument("--mode", default="safe",
+                      choices=["dry-run", "safe", "managed", "autonomous"])
+    p_qw.add_argument("--max-running", type=int, default=1)
+    p_qw.add_argument("--progress-bar-width", type=int, default=10)
+    p_qw.add_argument("--stale-after", type=int, default=None)
+    p_qw.add_argument("--max-fail-count", type=int, default=None)
+    p_qw.add_argument("--codex-inspector", action="store_true",
+                      help="Include inspector metadata; external calls require --allow-external-inspector")
+    p_qw.add_argument("--allow-external-inspector", action="store_true",
+                      help="Allow the inspector to call the configured external provider")
+    p_qw.add_argument("--inspector-provider", choices=["auxiliary", "codex_exec", "codex_mcp"],
+                      default=None, help="Inspector provider to use when external calls are allowed")
+    p_qw.add_argument("--lock", dest="lock_enabled", action="store_true", default=True,
+                      help="Use the queue-watchdog execution lock")
+    p_qw.add_argument("--no-lock", dest="lock_enabled", action="store_false",
+                      help="Disable the queue-watchdog execution lock")
+    p_qw.add_argument("--lock-timeout", type=float, default=None)
+    p_qw.add_argument("--stale-lock-after", type=int, default=None)
+    p_qw.add_argument("--report-state-lock-timeout", type=float, default=None)
+    p_qw.add_argument("--scheduler-safe-defaults", action="store_true",
+                      help="Install a safe no-agent cron job for queue-watchdog")
+    p_qw.add_argument("--scheduler-managed-defaults", action="store_true",
+                      help="Install a managed no-agent cron job only when queue config opts in")
 
     # --- daemon (deprecated) ---
     p_daemon = sub.add_parser(
@@ -712,6 +768,8 @@ def kanban_command(args: argparse.Namespace) -> int:
         "list":     _cmd_list,
         "ls":       _cmd_list,
         "show":     _cmd_show,
+        "queue-status": _cmd_queue_status,
+        "qstatus":  _cmd_queue_status,
         "assign":   _cmd_assign,
         "reclaim":  _cmd_reclaim,
         "reassign": _cmd_reassign,
@@ -728,6 +786,7 @@ def kanban_command(args: argparse.Namespace) -> int:
         "archive":  _cmd_archive,
         "tail":     _cmd_tail,
         "dispatch": _cmd_dispatch,
+        "queue-watchdog": _cmd_queue_watchdog,
         "daemon":   _cmd_daemon,
         "watch":    _cmd_watch,
         "stats":    _cmd_stats,
@@ -1300,6 +1359,24 @@ def _cmd_show(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_queue_status(args: argparse.Namespace) -> int:
+    from hermes_cli.kanban_queue import (
+        build_queue_status_payload,
+        render_queue_status_report,
+    )
+
+    board = getattr(args, "board_arg", None) or getattr(args, "board", None)
+    payload = build_queue_status_payload(
+        board=board,
+        include_log=not bool(getattr(args, "no_log", False)),
+    )
+    if getattr(args, "json", False):
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        print(render_queue_status_report(payload))
+    return 0
+
+
 def _cmd_assign(args: argparse.Namespace) -> int:
     profile = None if args.profile.lower() in {"none", "-", "null"} else args.profile
     with kb.connect() as conn:
@@ -1722,6 +1799,203 @@ def _cmd_dispatch(args: argparse.Namespace) -> int:
             f"Skipped (non-spawnable assignee — terminal lane, OK): "
             f"{', '.join(res.skipped_nonspawnable)}"
         )
+    return 0
+
+
+def _ko_enabled(value: bool) -> str:
+    return "활성화" if value else "비활성화"
+
+
+def _ko_success(value: bool) -> str:
+    return "성공" if value else "실패"
+
+
+def _ko_count(value: object) -> str:
+    try:
+        return f"{int(value or 0)}개"
+    except (TypeError, ValueError):
+        return "0개"
+
+
+def _ko_schedule(schedule: object) -> str:
+    text = str(schedule or "").strip()
+    if text.startswith("every ") and text.endswith("m"):
+        minutes = text.removeprefix("every ").removesuffix("m").strip()
+        return f"{minutes}분"
+    return text or "-"
+
+
+def _queue_watchdog_scheduler_summary(
+    *,
+    result: dict,
+    managed: bool,
+    notify_discord: bool,
+) -> str:
+    job = result.get("scheduler_job") if isinstance(result, dict) else {}
+    job = job if isinstance(job, dict) else {}
+    mode = "managed" if managed else "safe"
+    title = (
+        "Queue Watchdog managed 스케줄러가 생성되었습니다."
+        if managed else
+        "Queue Watchdog 안전 스케줄러가 생성되었습니다."
+    )
+    lines = [
+        title,
+        "",
+        f"작업 이름: {job.get('name') or '-'}",
+        f"실행 모드: {mode}",
+        f"실행 주기: {_ko_schedule(job.get('schedule_display') or job.get('schedule'))}",
+        f"No-agent 실행: {_ko_enabled(bool(job.get('no_agent')))}",
+        f"전달 방식: {job.get('deliver') or '-'}",
+        f"Managed apply: {_ko_enabled(managed)}",
+        f"Discord 알림: {_ko_enabled(bool(notify_discord))}",
+        "Lock: 활성화",
+        "",
+        "다음 단계:",
+        "- 수동 dry-run 확인:",
+        "  python -m hermes_cli.main kanban queue-watchdog --dry-run",
+        "",
+        "- 등록된 스케줄 작업 확인:",
+        "  hermes cron list",
+    ]
+    if managed:
+        lines.extend([
+            "",
+            "경고:",
+            "이 스케줄러는 조건이 맞으면 Kanban 작업을 실제로 실행할 수 있습니다.",
+            "운영 보드에서는 충분한 검증 후 사용하세요.",
+        ])
+    else:
+        lines.extend([
+            "",
+            "주의:",
+            "이 스케줄러는 안전 모드로 동작하며, Kanban 작업을 자동 실행하지 않습니다.",
+            "작업 실행이 필요한 경우 managed scheduler를 별도 테스트 보드에서 먼저 검증하세요.",
+        ])
+    return "\n".join(lines)
+
+
+def _queue_watchdog_managed_warning() -> str:
+    return "\n".join([
+        "주의:",
+        "Managed 스케줄러는 ready 상태의 Kanban 작업을 실제로 dispatch할 수 있습니다.",
+        "운영 보드에 적용하기 전에 반드시 테스트 보드에서 먼저 검증하세요.",
+        "",
+        "필수 조건:",
+        "- queue.scheduler_default_mode 값이 managed여야 합니다.",
+        "- max_running 값은 1이어야 합니다.",
+        "- queue-watchdog lock이 활성화되어 있어야 합니다.",
+        "- running 작업이 이미 있으면 새 작업을 실행하지 않아야 합니다.",
+        "",
+        "생성 결과:",
+    ])
+
+
+def _queue_watchdog_dry_run_summary(result: dict) -> str:
+    report = result.get("report") if isinstance(result.get("report"), dict) else {}
+    throttle = (
+        report.get("persistent_throttle")
+        if isinstance(report.get("persistent_throttle"), dict)
+        else {}
+    )
+    candidate = result.get("dispatch_candidate")
+    if isinstance(candidate, dict) and candidate.get("task_id"):
+        candidate_text = str(candidate.get("task_id"))
+    else:
+        candidate_text = "없음"
+    safe_to_dispatch = bool(
+        result.get("lock_acquired")
+        and not result.get("running_count")
+        and isinstance(candidate, dict)
+        and candidate.get("task_id")
+    )
+    actions_applied = result.get("actions_applied") if isinstance(result.get("actions_applied"), list) else []
+    return "\n".join([
+        "Queue Watchdog dry-run 결과",
+        "",
+        f"보드: {result.get('board') or '-'}",
+        f"실행 모드: {result.get('mode') or '-'}",
+        f"Lock 획득: {_ko_success(bool(result.get('lock_acquired')))}",
+        f"실제 적용된 작업: {'없음' if not actions_applied else _ko_count(len(actions_applied))}",
+        f"보고 대상 이벤트: {_ko_count(report.get('reportable_count'))}",
+        f"Throttle로 제외된 이벤트: {_ko_count(report.get('throttled_count'))}",
+        f"Throttle state 쓰기: {_ko_enabled(bool(throttle.get('write_enabled')))}",
+        f"Dispatch 후보: {candidate_text}",
+        f"실행 가능 여부: {'예' if safe_to_dispatch else '아니오'}",
+        "",
+        "주의:",
+        "dry-run 모드에서는 Kanban 상태 변경, Discord 전송, throttle state 쓰기, dispatch가 발생하지 않습니다.",
+    ])
+
+
+def _cmd_queue_watchdog(args: argparse.Namespace) -> int:
+    from hermes_cli.kanban_queue import (
+        create_queue_watchdog_scheduler_job,
+        watchdog_dry_run,
+        watchdog_managed_apply,
+        watchdog_safe_report,
+    )
+
+    if getattr(args, "scheduler_safe_defaults", False) or getattr(args, "scheduler_managed_defaults", False):
+        managed = bool(getattr(args, "scheduler_managed_defaults", False))
+        notify_discord = bool(getattr(args, "notify_discord", False))
+        if managed:
+            print(_queue_watchdog_managed_warning(), file=sys.stderr)
+        result = {
+            "scheduler_job": create_queue_watchdog_scheduler_job(
+                managed=managed,
+                board=getattr(args, "board", None) or kb.get_current_board(),
+                notify_discord=notify_discord or None,
+            ),
+            "managed": managed,
+            "safe_defaults": bool(getattr(args, "scheduler_safe_defaults", False)),
+        }
+        print(
+            _queue_watchdog_scheduler_summary(
+                result=result,
+                managed=managed,
+                notify_discord=notify_discord,
+            ),
+            file=sys.stderr,
+        )
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        return 0
+
+    if (
+        not getattr(args, "dry_run", False)
+        and not getattr(args, "safe_report", False)
+        and not getattr(args, "managed_apply", False)
+    ):
+        print(
+            "kanban: queue-watchdog requires --dry-run, --safe-report, or --managed-apply",
+            file=sys.stderr,
+        )
+        return 2
+    kwargs = {
+        "board": getattr(args, "board", None) or kb.get_current_board(),
+        "mode": getattr(args, "mode", "safe"),
+        "max_running": getattr(args, "max_running", 1),
+        "progress_bar_width": getattr(args, "progress_bar_width", 10),
+        "stale_after": getattr(args, "stale_after", None),
+        "max_fail_count": getattr(args, "max_fail_count", None),
+        "codex_inspector": getattr(args, "codex_inspector", False),
+        "allow_external_inspector": getattr(args, "allow_external_inspector", False),
+        "inspector_provider": getattr(args, "inspector_provider", None),
+        "notify_discord": getattr(args, "notify_discord", False),
+        "lock_enabled": getattr(args, "lock_enabled", True),
+        "lock_timeout": getattr(args, "lock_timeout", None),
+        "stale_lock_after": getattr(args, "stale_lock_after", None),
+        "report_state_lock_timeout": getattr(args, "report_state_lock_timeout", None),
+    }
+    if getattr(args, "dry_run", False):
+        kwargs.pop("notify_discord", None)
+        result = watchdog_dry_run(**kwargs)
+        print(_queue_watchdog_dry_run_summary(result), file=sys.stderr)
+    elif getattr(args, "safe_report", False):
+        result = watchdog_safe_report(**kwargs)
+    else:
+        result = watchdog_managed_apply(**kwargs)
+    print(json.dumps(result, indent=2, ensure_ascii=False))
     return 0
 
 
@@ -2247,6 +2521,8 @@ def run_slash(rest: str) -> str:
 
     out = buf_out.getvalue().rstrip()
     err = buf_err.getvalue().rstrip()
+    if err and out and out.lstrip().startswith(("{", "[")):
+        return out
     if err and out:
         return f"{out}\n{err}"
     return err if err else (out or "(no output)")

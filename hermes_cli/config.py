@@ -144,6 +144,51 @@ _EXTRA_ENV_KEYS = frozenset({
     "LANGFUSE_PUBLIC_KEY",
     "LANGFUSE_SECRET_KEY",
     "LANGFUSE_BASE_URL",
+    # Weekly workout automation runtime overrides. Canonical non-secret
+    # settings live in config.yaml; these are accepted for local testing and
+    # backwards-compatible scheduled script overrides.
+    "WORKOUT_SPREADSHEET_URL",
+    "WORKOUT_SHEET_RANGE",
+    "WORKOUT_CSV_PATH",
+    "WORKOUT_INBODY_SPREADSHEET_URL",
+    "WORKOUT_INBODY_SHEET_RANGE",
+    "WORKOUT_LOG_SPREADSHEET_URL",
+    "WORKOUT_LOG_SHEET_RANGE",
+    "WORKOUT_MONTHLY_RECORD_SPREADSHEET_URL",
+    "WORKOUT_MONTHLY_RECORD_SHEET_RANGE",
+    "WORKOUT_DRAFT_SPREADSHEET_URL",
+    "WORKOUT_DRAFT_SHEET_RANGE",
+    "WORKOUT_DISCORD_CHANNEL_ID",
+    "WORKOUT_DISCORD_GUILD_ID",
+    "WORKOUT_DISCORD_ALLOWED_USER_IDS",
+    "DISCORD_WORKOUT_CHANNEL_ID",
+    "DISCORD_WORKOUT_GUILD_ID",
+    "DISCORD_ALLOWED_USER_IDS",
+    "GOOGLE_CALENDAR_ID",
+    "GOOGLE_CALENDAR_ALLOWED_USER_IDS",
+    "GOOGLE_CALENDAR_ALLOWED_CHANNEL_IDS",
+    "DISCORD_CALENDAR_CHANNEL_IDS",
+    "WORKOUT_CALENDAR_ID",
+    "WORKOUT_TIMEZONE",
+    "WORKOUT_DEFAULT_WEEKDAY_TIME",
+    "WORKOUT_DEFAULT_WEEKEND_TIME",
+    "WORKOUT_DURATION_MINUTES",
+    "WORKOUT_COLUMN_MAP_JSON",
+    # Weekly profile update runtime overrides. Canonical non-secret settings
+    # live in config.yaml; these are accepted for local testing.
+    "PROFILE_UPDATE_DISCORD_CHANNEL_ID",
+    "PROFILE_UPDATE_DISCORD_ALLOWED_USER_IDS",
+    "PROFILE_UPDATE_OUTPUT_DIR",
+    "PROFILE_UPDATE_WIKI_SSH_HOST",
+    "PROFILE_UPDATE_WIKI_PATH",
+    "PROFILE_UPDATE_GITHUB_USERNAME",
+    "PROFILE_UPDATE_GITHUB_REPOS",
+    "PROFILE_UPDATE_GITHUB_WINDOW_DAYS",
+    "PROFILE_UPDATE_REPO_SCOPE",
+    "PROFILE_UPDATE_SCHEDULE",
+    "PROFILE_UPDATE_SCHEDULE_DAY",
+    "PROFILE_UPDATE_SCHEDULE_TIME",
+    "PROFILE_UPDATE_PUBLIC_BAN_KEYWORDS",
 })
 import yaml
 
@@ -1236,6 +1281,49 @@ DEFAULT_CONFIG = {
     # Empty string means use server-local time.
     "timezone": "",
 
+    # Weekly workout automation settings. Secrets stay in ~/.hermes/.env;
+    # these values are non-secret workflow/configuration inputs.
+    "workout": {
+        "spreadsheet_url": "",
+        "sheet_range": "",
+        "csv_path": "",
+        "inbody_spreadsheet_url": "",
+        "inbody_sheet_range": "",
+        "workout_log_spreadsheet_url": "",
+        "workout_log_sheet_range": "",
+        "monthly_record_spreadsheet_url": "",
+        "monthly_record_sheet_range": "",
+        "draft_spreadsheet_url": "",
+        "draft_sheet_range": "",
+        "discord_channel_id": "",
+        "discord_guild_id": "",
+        "discord_allowed_user_ids": [],
+        "calendar_id": "primary",
+        "timezone": "Asia/Seoul",
+        "default_weekday_time": "18:00",
+        "default_weekend_time": "18:00",
+        "duration_minutes": 60,
+        "column_map": {},
+    },
+
+    # Weekly profile update draft/review pipeline. Secrets stay in ~/.hermes/.env;
+    # automatic social publishing is intentionally disabled in the MVP.
+    "weekly_profile_update": {
+        "control_channel_id": "1504020211194662994",
+        "discord_allowed_user_ids": [],
+        "output_dir": "",
+        "wiki_ssh_host": "hermes-pc-wsl",
+        "wiki_path": "/mnt/e/Wiki",
+        "github_username": "",
+        "github_repos": [],
+        "github_window_days": 7,
+        "repo_scope": "public",
+        "schedule": "weekly",
+        "schedule_day": "",
+        "schedule_time": "",
+        "public_ban_keywords": [],
+    },
+
     # Slack platform settings (gateway mode)
     "slack": {
         "require_mention": True,       # Require @mention to respond in channels
@@ -1413,10 +1501,42 @@ DEFAULT_CONFIG = {
         # Seconds between dispatcher ticks (idle or not). Lower = snappier
         # pickup of newly-ready tasks; higher = less SQL pressure.
         "dispatch_interval_seconds": 60,
+        # Live concurrency cap for gateway-spawned kanban workers.
+        "max_spawn": 1,
         # Auto-block after this many consecutive non-success attempts for the
         # same task/profile (spawn_failed, timed_out, or crashed). Reassignment
         # resets the streak for the new profile.
         "failure_limit": 2,
+    },
+
+    "queue": {
+        "default_board": "default",
+        "default_mode": "safe",
+        "max_running": 1,
+        "heartbeat_interval": 60,
+        "stale_after": 900,
+        "max_fail_count": 3,
+        "progress_bar_width": 10,
+        "report_throttle_window": 1800,
+        "report_error_throttle_window": 600,
+        "report_progress_delta_threshold": 0,
+        "report_state_path": "",
+        "watchdog_lock_enabled": True,
+        "watchdog_lock_path": "",
+        "watchdog_lock_timeout": 1.0,
+        "watchdog_stale_lock_after": 900,
+        "report_state_lock_enabled": True,
+        "report_state_lock_timeout": 1.0,
+        "scheduler_enabled": False,
+        "scheduler_interval": 5,
+        "scheduler_default_mode": "safe",
+        "scheduler_notify_discord": False,
+        "discord_enabled": True,
+        "codex_inspector_enabled": False,
+        "codex_inspector_provider": "auxiliary",
+        "codex_inspector_prompt_path": "prompts/codex-kanban-heartbeat-inspector.md",
+        "codex_inspector_allow_external": False,
+        "codex_home": "",
     },
 
     # execute_code settings — controls the tool used for programmatic tool calls.

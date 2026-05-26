@@ -1,0 +1,84 @@
+name: daily_ai_agent_trend_collector
+description: "Daily AI Agent / MCP / Coding Agent trend collection, Sheets raw append, Discord brief"
+schedule: "0 8 * * *"
+timezone: "Asia/Seoul"
+cycle: daily
+delivery: origin
+workdir: "/home/ubuntu/.hermes/hermes-agent"
+enabled_toolsets:
+  - terminal
+  - file
+required_environment:
+  - HERMES_TIMEZONE=Asia/Seoul
+optional_environment:
+  - AI_TRENDS_SPREADSHEET_ID
+  - AI_TRENDS_DISCORD_WEBHOOK_URL
+  - AI_TRENDS_GITHUB_TOKEN
+  - AI_TRENDS_X_BEARER_TOKEN
+  - AI_TRENDS_X_LIST_ID
+  - AI_TRENDS_X_USERNAMES
+sources:
+  official:
+    - OpenAI News
+    - Anthropic News
+    - Google DeepMind Blog
+    - Meta AI Blog
+    - Mistral AI Blog
+  papers:
+    - Hugging Face Papers
+  github_topics:
+    - ai-agent
+    - mcp
+    - llm
+    - local-ai
+    - ollama
+    - rag
+    - coding-agent
+runtime:
+  helper_script: scripts/ai_agent_trend_collector.py
+  collection_command: "python scripts/ai_agent_trend_collector.py collect --cycle daily --max-per-source 5"
+  append_command_template: "python scripts/ai_agent_trend_collector.py append-evaluated --cycle daily --evaluated-json {evaluated_json_path}"
+hermes_cron:
+  name: "Daily AI Agent Trend Collector"
+  schedule: "0 8 * * *"
+  prompt: |
+    You are running the daily AI Agent trend automation on the VM/server Hermes runtime. Do not use local PC files, browser sessions, cookies, or desktop app state.
+
+    Required order:
+    1. Run: python scripts/ai_agent_trend_collector.py collect --cycle daily --max-per-source 5
+    2. Evaluate the returned candidates yourself for the user's current interests: AI Agent, MCP, Coding Agent, Local-first AI, GitHub/Discord automation, Unreal/Unity AI workflow, Portfolio/SNS automation.
+    3. 사용자-facing 텍스트는 자연스러운 한국어 보고서 문체로 작성한다. 보고서 요약 문장, 뉴스 항목 title, 근거, importance_reason, relevance_reason, score_explanation, notes, daily_digest, discord_message는 한국어여야 한다.
+    4. 제품명/회사명/출처명/논문명/repo명/URL은 원문 유지 가능하다. 원문 제목이 필요하면 title에는 한국어 제목을 쓰고 original_title에 원문 제목을 보존한다.
+    5. Do not score by fixed keyword-only rules. Set relevance_score and importance_score from 0-100, with short Korean reasons in notes, importance_reason, relevance_reason, and score_explanation.
+    6. Prefer official/GitHub/paper links. If a candidate is already official, set verification_status=official. Otherwise set verified_url when an official/docs/release/paper link is found; else verification_status=unverified.
+    7. Write evaluated JSON to /tmp/daily_ai_agent_trend_evaluated.json with keys: cycle, items, daily_digest, discord_message. Include original_title when title is translated from an English source title.
+    8. Run: python scripts/ai_agent_trend_collector.py validate-evaluated --cycle daily --evaluated-json /tmp/daily_ai_agent_trend_evaluated.json
+    9. Run: python scripts/ai_agent_trend_collector.py append-evaluated --cycle daily --evaluated-json /tmp/daily_ai_agent_trend_evaluated.json
+    10. If append-evaluated reports discord_delivery=cron_final_delivery_required, make your final response exactly the discord_message so Hermes cron delivers it to Discord. If a webhook sent the message directly, final response can be a one-line Korean success note.
+
+    Discord message format must be exactly:
+    # 일간 AI 트렌드 보고
+
+    ## 오늘의 핵심 5개
+    1. 제목
+       - 출처:
+       - 중요도:
+       - 내 작업 관련성:
+       - 평가 이유:
+       - 링크:
+
+    ## 바로 적용할 것
+    - 항목 1
+
+    ## 나중에 검토
+    - 항목 1
+
+    ## 포트폴리오/SNS 소재
+    - 항목 1
+
+    Failure rule: if collection/evaluation/spreadsheet append fails, run no Discord success message; the helper will send a short failure notification when the webhook env var exists. Never print secret values.
+notes:
+  - "When AI_TRENDS_SPREADSHEET_ID is absent, evaluated JSON is archived locally and Discord delivery still proceeds through Hermes cron final delivery."
+  - "When AI_TRENDS_DISCORD_WEBHOOK_URL is absent, the cron final response is the Discord briefing body."
+  - "If Google Sheets is configured, spreadsheet append must succeed before direct Discord webhook success delivery."
+  - "Raw rows are cumulative; dedupe is URL plus title+source."
